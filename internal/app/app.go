@@ -12,6 +12,7 @@ import (
 	"github.com/webkimru/go-web-starter/internal/app/handlers"
 	"github.com/webkimru/go-web-starter/internal/app/repository/inmemory"
 	"github.com/webkimru/go-web-starter/internal/service"
+	"github.com/webkimru/go-web-starter/migrations"
 	"github.com/webkimru/go-web-starter/pkg/httpserver"
 	"github.com/webkimru/go-web-starter/pkg/logger"
 	"github.com/webkimru/go-web-starter/pkg/sqlite"
@@ -55,6 +56,9 @@ func Run(cfg *config.Config) {
 			l.Errorf("app - Run - db.Close: %v", err)
 		}
 	}()
+	if err := db.Migrate(migrations.FS, ".", l); err != nil {
+		l.Fatalf("app - Run - db.Migrate: %v", err) // fatal startup error before serving traffic
+	}
 
 	loader := jet.NewOSFileSystemLoader(cfg.Views.Dir)
 

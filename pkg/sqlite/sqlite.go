@@ -1,13 +1,39 @@
-// Package sqlite provides a CGo-free SQLite database connection configured
-// for safe concurrent web workloads.
+// Package sqlite provides a CGo-free SQLite database connection and embedded
+// schema migration support via pressly/goose.
 package sqlite
 
 import (
 	"database/sql"
+	"embed"
 	"fmt"
+	"strings"
 
+	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite"
 )
+
+// Logger defines the minimal logging interface required by the goose adapter.
+type Logger interface {
+	Infof(template string, args ...any)
+}
+
+type gooseLogger struct {
+	l Logger
+}
+
+func (g gooseLogger) Fatalf(format string, v ...any) {
+	// goose.Up returns errors directly, so fatal messages are surfaced via return values.
+	g.l.Infof(strings.TrimSpace(format), v...)
+}
+
+func (g gooseLogger) Printf(format string, v ...any) {
+	msg := strings.TrimSpace(fmt.Sprintf(format, v...))
+	if strings.Contains(msg, "no migrations to run") {
+		return
+	}
+
+	g.l.Infof("%s", msg)
+}
 
 // SQLite wraps the standard database/sql connection pool.
 type SQLite struct {
@@ -34,6 +60,27 @@ func New(dbPath string) (*SQLite, error) {
 	}
 
 	return &SQLite{DB: db}, nil
+}
+
+// Migrate applies all pending embedded SQL migrations to the SQLite database.
+func (s *SQLite) Migrate(migrationsFS embed.FS, dir string, l Logger) error {
+	if l != nil {
+		goose.SetLogger(gooseLogger{l: l})
+	} else {
+		goose.SetLogger(goose.NopLogger())
+	}
+
+	goose.SetBaseFS(migrationsFS)
+
+	if err := goose.SetDialect("sqlite3"); err != nil {
+		return fmt.Errorf("sqlite - Migrate - goose.SetDialect: %w", err)
+	}
+
+	if err := goose.Up(s.DB, dir); err != nil {
+		return fmt.Errorf("sqlite - Migrate - goose.Up: %w", err)
+	}
+
+	return nil
 }
 
 // Close releases the underlying database resources.
